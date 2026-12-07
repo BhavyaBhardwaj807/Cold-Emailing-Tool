@@ -8,27 +8,59 @@ import {
 } from "node:crypto";
 import { z } from "zod";
 
-export const origin = new URL(process.env.APP_URL || "http://localhost:3000")
-  .origin;
-export const callback = origin + "/api/gmail/callback";
+// ---------------------------------------------------------------------------
+// Origin and callback — read at REQUEST TIME, not module initialisation time.
+//
+// Why this matters on Vercel (and any serverless host):
+//   Next.js evaluates module-level expressions once during the build or at
+//   cold-start bundling. At that point process.env.APP_URL is undefined, so
+//   `process.env.APP_URL || "http://localhost:3000"` captures the fallback
+//   permanently, even though APP_URL is set correctly in the Vercel dashboard.
+//
+//   Moving the read inside a function defers it to the actual request, by which
+//   time the runtime has injected all environment variables. The function is
+//   cheap (one URL parse) and called only on the OAuth connect/callback paths.
+// ---------------------------------------------------------------------------
+
+/** Application origin, read at request time from APP_URL. */
+export function getOrigin(): string {
+  return new URL(process.env.APP_URL || "http://localhost:3000").origin;
+}
+
+/**
+ * The redirect URI sent to Google during OAuth and used in the token exchange.
+ * Both calls must use the same value; this function guarantees that by deriving
+ * both from the same APP_URL read.
+ */
+export function getCallback(): string {
+  return getOrigin() + "/api/gmail/callback";
+}
+
+/** Cookie options, evaluated at request time so `secure` matches the actual origin. */
+export function getOptions() {
+  return {
+    httpOnly: true,
+    secure: getOrigin().startsWith("https:"),
+    sameSite: "lax" as const,
+    path: "/",
+  };
+}
+
 export const enabled = Boolean(
   process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
 );
-export const options = {
-  httpOnly: true,
-  secure: origin.startsWith("https:"),
-  sameSite: "lax" as const,
-  path: "/",
-};
+
 export const scopes = ["gmail.compose", "gmail.metadata"].map(
   (s) => "https://www.googleapis.com/auth/" + s,
 );
+
 function key() {
   if (!enabled) throw Error("Missing OAuth settings");
   return createHash("sha256")
     .update("outreach Gmail v1:" + process.env.GOOGLE_CLIENT_SECRET)
     .digest();
 }
+
 export function seal(value: object, context: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv("aes-256-gcm", key(), iv);
@@ -39,6 +71,7 @@ export function seal(value: object, context: string) {
   ]);
   return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url");
 }
+
 export function open(value: string, context: string): unknown {
   const bytes = Buffer.from(value, "base64url");
   const cipher = createDecipheriv("aes-256-gcm", key(), bytes.subarray(0, 12));
@@ -57,7 +90,6 @@ const connectionSchema = z.object({
   refresh: z.string().min(1),
 });
 
-/** Full connection including optional cached access token */
 const connectionFullSchema = connectionSchema.extend({
   access: z.string().optional(),
   /** Unix ms when the access token expires */
@@ -76,7 +108,7 @@ export async function connection(user: string): Promise<GmailConnection | null> 
   }
 }
 
-/** Write an updated connection back to the cookie (preserves existing maxAge). */
+/** Write an updated connection back to the cookie. */
 export async function saveConnection(
   user: string,
   conn: GmailConnection,
@@ -84,7 +116,7 @@ export async function saveConnection(
   (await cookies()).set(
     "gmail_connection",
     seal(conn, "account:" + user),
-    { ...options, maxAge: 60 * 60 * 24 * 30 },
+    { ...getOptions(), maxAge: 60 * 60 * 24 * 30 },
   );
 }
 
@@ -104,7 +136,6 @@ export async function exchange(fields: Record<string, string>) {
     .object({
       access_token: z.string(),
       refresh_token: z.string().optional(),
-      /** Lifetime in seconds reported by Google (usually 3600) */
       expires_in: z.number().optional(),
       scope: z.string().optional(),
     })
@@ -116,6 +147,7 @@ export class GmailError extends Error {
     super("Gmail request failed");
   }
 }
+
 export async function gmail(
   token: string,
   path: string,
@@ -142,39 +174,22 @@ export async function gmail(
 /**
  * Per-process single-flight map for refresh operations.
  * Keyed by user_id; value is an in-flight Promise<string>.
- * Prevents two concurrent server actions for the same user from both
- * calling exchange() simultaneously.
  */
 const inflight = new Map<string, Promise<string>>();
 
-/**
- * Returns a valid access token for the given connection.
- * Reuses the cached token if it expires more than TOKEN_BUFFER_MS from now.
- * Falls back to exchange() otherwise, persisting the new token to the cookie.
- *
- * @param conn   Current connection (from `connection(user_id)`)
- * @param user   user_id string (used as cookie context and inflight key)
- * @param save   Callback to persist an updated connection; defaults to saveConnection
- */
-const TOKEN_BUFFER_MS = 60_000; // refresh if less than 60 s remain
+const TOKEN_BUFFER_MS = 60_000;
 
 export async function accessToken(
   conn: GmailConnection,
   user: string,
   save: (c: GmailConnection) => Promise<void> = (c) => saveConnection(user, c),
 ): Promise<string> {
-  // Return cached token when it has enough life left
   if (conn.access && conn.exp && conn.exp - Date.now() > TOKEN_BUFFER_MS) {
     return conn.access;
   }
 
-  // Single-flight: if another concurrent call is already refreshing for this
-  // user, wait for it and then re-read the cookie rather than issuing a second
-  // exchange request.
   const existing = inflight.get(user);
-  if (existing) {
-    return existing;
-  }
+  if (existing) return existing;
 
   const refreshPromise = (async () => {
     try {
@@ -182,7 +197,6 @@ export async function accessToken(
         grant_type: "refresh_token",
         refresh_token: conn.refresh,
       });
-      // expires_in is seconds; default to 3600 if absent
       const exp = Date.now() + (token.expires_in ?? 3600) * 1000;
       const updated: GmailConnection = {
         email: conn.email,

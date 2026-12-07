@@ -2,16 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProfileUser } from "@/lib/supabase/profile-session";
 import {
-  origin,
-  callback,
-  options,
+  getOrigin,
+  getCallback,
+  getOptions,
   open,
   seal,
   exchange,
   gmail,
   scopes,
 } from "@/lib/gmail";
+
 export async function GET(request: NextRequest) {
+  // Read at request time — both getOrigin() and getCallback() use APP_URL.
+  const origin = getOrigin();
+  const callback = getCallback();
+
+  console.log("[gmail/callback] redirect_uri:", callback);
+
   const params = request.nextUrl.searchParams;
   const result = (status: string) => {
     const response = NextResponse.redirect(
@@ -44,9 +51,9 @@ export async function GET(request: NextRequest) {
     const email = z
       .email()
       .parse((await gmail(token.access_token, "profile")).emailAddress);
-    // Store access token + expiry so the first action after connecting
-    // doesn't trigger an unnecessary refresh round-trip.
-    const exp = Date.now() + ((token as { expires_in?: number }).expires_in ?? 3600) * 1000;
+    const exp =
+      Date.now() +
+      ((token as { expires_in?: number }).expires_in ?? 3600) * 1000;
     const response = result("connected");
     response.cookies.set(
       "gmail_connection",
@@ -54,7 +61,7 @@ export async function GET(request: NextRequest) {
         { email, refresh: token.refresh_token, access: token.access_token, exp },
         "account:" + user,
       ),
-      { ...options, maxAge: 60 * 60 * 24 * 30 },
+      { ...getOptions(), maxAge: 60 * 60 * 24 * 30 },
     );
     return response;
   } catch {
