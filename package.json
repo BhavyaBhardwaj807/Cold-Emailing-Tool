@@ -1,0 +1,49 @@
+{
+  "name": "startup-outreach",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "clsx": "2",
+    "csv-parse": "^7.0.3",
+    "next": "16",
+    "nodemailer": "^10.6.3",
+    "openai": "^7.71.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "19",
+    "react-dom": "19",
+    "server-only": "0.0.1",
+    "tailwind-merge": "3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yauzl": "^3.4.0",
+    "zod": "4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1",
+    "@tailwindcss/postcss": "4",
+    "@types/node": "24",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "@types/yauzl": "^3.4.0",
+    "eslint": "9",
+    "eslint-config-next": "16",
+    "prettier": "3",
+    "tailwindcss": "4",
+    "typescript": "5",
+    "vitest": "4"
+  }
+}
